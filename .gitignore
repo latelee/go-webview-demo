@@ -1,6 +1,6 @@
-# 编译产物
-gowebview
-gowebview.exe
+# 编译产物（仅根目录二进制，避免误伤 com/gowebview/ 等源码目录）
+/gowebview
+/gowebview.exe
 *.exe
 dist/
 pkg/
