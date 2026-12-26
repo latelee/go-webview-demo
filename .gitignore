@@ -1,0 +1,17 @@
+# 编译产物
+gowebview
+gowebview.exe
+*.exe
+dist/
+pkg/
+
+# Android 构建产物（由 CI 生成，不入库）
+android/app/libs/*.aar
+android/app/libs/mnote/
+android/app/libs/gowebview/
+android/app/src/main/jniLibs/
+android/app/src/main/assets/static/
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties

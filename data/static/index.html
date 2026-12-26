@@ -1,0 +1,79 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>GoWebView</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", sans-serif;
+    background: #f5f6f8;
+    color: #1f2329;
+    padding: 24px;
+  }
+  .card {
+    width: 100%;
+    max-width: 720px;
+    text-align: center;
+  }
+  .line1 {
+    font-size: 26px;
+    font-weight: 700;
+    letter-spacing: 1px;
+    margin: 0 0 18px;
+  }
+  .line2 {
+    font-size: 19px;
+    color: #4e5969;
+    margin: 0 0 10px;
+  }
+  .line3, .line4 {
+    font-size: 18px;
+    color: #4e5969;
+    word-break: break-all;
+    margin: 0 0 10px;
+  }
+  .line4 { margin: 0 0 26px; }
+  button {
+    font-size: 16px;
+    padding: 10px 32px;
+    border: 0;
+    border-radius: 6px;
+    background: #2f7dcd;
+    color: #fff;
+    cursor: pointer;
+  }
+  button:active { background: #2569ad; }
+</style>
+</head>
+<body>
+  <div class="card">
+    <p class="line1" id="line1"></p>
+    <p class="line2" id="line2"></p>
+    <p class="line3" id="line3"></p>
+    <p class="line4" id="line4"></p>
+    <button id="btn" type="button">显示信息</button>
+  </div>
+<script>
+  function load() {
+    fetch('/api/info')
+      .then(function (r) { return r.json(); })
+      .then(function (d) {
+        document.getElementById('line1').textContent = d.line1;
+        document.getElementById('line2').textContent = d.line2;
+        document.getElementById('line3').textContent = d.line3;
+        document.getElementById('line4').textContent = d.line4;
+      })
+      .catch(function (e) {
+        document.getElementById('line3').textContent = '请求失败：' + e;
+      });
+  }
+  document.getElementById('btn').addEventListener('click', load);
+</script>
+</body>
+</html>

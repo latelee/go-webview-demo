@@ -1,0 +1,17 @@
+# gomobile bind 产物（由 CI 生成，不入库）
+app/libs/*.aar
+app/libs/*-sources.jar
+# aar 解包产物（classes.jar 等），构建时生成
+app/libs/gowebview/
+# 从 aar 拷出的 .so，构建时生成
+app/src/main/jniLibs/
+
+# 由 CI 从 data/static 拷贝生成，保持单一数据源，不入库
+app/src/main/assets/static/
+
+# Gradle / Android 构建输出
+.gradle/
+build/
+local.properties
+*.iml
+.idea/

@@ -1,0 +1,211 @@
+name: build
+
+# 一条 workflow 同时产出 Android APK（arm64, debug 签名）与 PC 二进制（Windows/Linux amd64）。
+# 触发：推送到 main/master、手动触发、打 tag（tag 时额外发布 GitHub Release）。
+on:
+  push:
+    branches: [main, master]
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  GO_VERSION: "1.24"
+  NDK_VERSION: "26.1.10909125"
+
+jobs:
+  android:
+    name: Android APK (arm64)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: ${{ env.GO_VERSION }}
+
+      - name: Setup JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v4
+        with:
+          # 只装 cmdline-tools，不在此步安装任何需许可的包，避免交互式挂起
+          packages: ''
+          accept-android-sdk-licenses: 'true'
+          log-accepted-android-sdk-licenses: 'false'
+
+      - name: Setup NDK (reuse preinstalled if present)
+        run: |
+          echo "runner 预装 NDK 列表："; ls -1 "$ANDROID_HOME/ndk" 2>/dev/null || echo "(无)"
+          if [ -d "$ANDROID_HOME/ndk/$NDK_VERSION" ]; then
+            use="$NDK_VERSION"                       # 首选与已知可用版本完全一致
+          else
+            use="$(ls -1 "$ANDROID_HOME/ndk" 2>/dev/null | sort -V | tail -n1 || true)"  # 退而用任意预装版本
+          fi
+          if [ -n "$use" ] && [ -d "$ANDROID_HOME/ndk/$use" ]; then
+            echo "复用预装 NDK: $use（跳过下载）"
+          else
+            echo "未发现预装 NDK，安装 $NDK_VERSION"
+            yes | sdkmanager --licenses || true
+            yes | sdkmanager "ndk;${NDK_VERSION}"
+            use="$NDK_VERSION"
+          fi
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/$use" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_ROOT=$ANDROID_HOME/ndk/$use" >> "$GITHUB_ENV"
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v3
+        with:
+          gradle-version: "8.2"
+
+      - name: Install gomobile
+        run: |
+          go install golang.org/x/mobile/cmd/gomobile@latest
+          go install golang.org/x/mobile/cmd/gobind@latest
+          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+          "$(go env GOPATH)/bin/gomobile" init
+
+      - name: Build Go AAR (gomobile bind, arm64)
+        env:
+          # 绕过不完整的 vendor（仓库未 vendor x/mobile），从模块缓存解析生成的 bind 胶水代码
+          GOFLAGS: -mod=mod
+        run: |
+          go get golang.org/x/mobile@latest
+          mkdir -p android/app/libs
+          # CI 构建标志，供 gomobile bind 注入 server.AutoRelease（与 mybuild.sh 一致）
+          echo "CICD release" > auto_release
+          AutoRelease=`cat auto_release`
+          BuildTime=`date +'%Y-%m-%d %H:%M:%S'`
+          Version=`cat VERSION`
+          gomobile bind -v -target=android/arm64 -androidapi 21 \
+            -ldflags "-s -w -X 'gowebview/server.BuildTime=${BuildTime}' -X 'gowebview/server.Version=${Version}' -X 'gowebview/server.AutoRelease=${AutoRelease}'" \
+            -javapkg com.gowebview.go -o android/app/libs/gowebview.aar ./mobile
+          rm -f auto_release
+
+      - name: Unpack AAR (classes.jar + jniLibs + auto-fix import)
+        run: |
+          set -e
+          libs=android/app/libs
+          rm -rf "$libs/gowebview" && mkdir -p "$libs/gowebview" && ( cd "$libs/gowebview" && unzip -oq ../gowebview.aar )
+          echo "== classes.jar 内容 =="; unzip -l "$libs/gowebview/classes.jar" | grep '\.class'
+          # 取第一个 .class 的包目录作为 gomobile 真实生成的 Java 包
+          CLS="$(unzip -l "$libs/gowebview/classes.jar" | awk '/\.class$/{print $NF; exit}')"
+          PKG="$(echo "$CLS" | sed 's#/[^/]*$##; s#/#.#g')"
+          echo "检测到真实包名: [$PKG]"
+          if [ -z "$PKG" ]; then echo "!! classes.jar 里没有 class"; exit 1; fi
+          if [ "$PKG" != "com.gowebview.go" ]; then
+            sed -i "s#import com\.gowebview\.go\.Mobile;#import ${PKG}.Mobile;#" android/app/src/main/java/com/gowebview/app/MainActivity.java
+            echo "已自动把 import 改为 ${PKG}.Mobile"
+          fi
+          # 把 aar 里的 .so 拷到 jniLibs（classes.jar 只供编译，.so 需单独打包）
+          rm -rf android/app/src/main/jniLibs
+          cp -r "$libs/gowebview/jni" android/app/src/main/jniLibs
+          echo "== jniLibs =="; ls -R android/app/src/main/jniLibs
+
+      - name: Copy web static assets into APK
+        run: |
+          rm -rf android/app/src/main/assets/static
+          mkdir -p android/app/src/main/assets
+          cp -r data/static android/app/src/main/assets/static
+
+      - name: Assemble debug APK
+        working-directory: android
+        run: gradle --no-daemon assembleDebug
+
+      - name: Compute version
+        run: |
+          if [ "${GITHUB_REF_TYPE}" = "tag" ]; then V="${GITHUB_REF_NAME}"; else V="v$(cat VERSION 2>/dev/null || echo 0.0.1)"; fi
+          echo "VERSION=$V" >> "$GITHUB_ENV"
+          echo "version=$V"
+
+      - name: Rename APK with version
+        run: |
+          d=android/app/build/outputs/apk/debug
+          f="$(ls $d/*.apk | head -n1)"
+          mv "$f" "$d/gowebview-${VERSION}-android.apk"
+          ls -la "$d"
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: gowebview-${{ env.VERSION }}-android
+          path: android/app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+
+  pc:
+    name: PC binaries
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: ${{ env.GO_VERSION }}
+
+      - name: Compute version
+        run: |
+          if [ "${GITHUB_REF_TYPE}" = "tag" ]; then V="${GITHUB_REF_NAME}"; else V="v$(cat VERSION 2>/dev/null || echo 0.0.1)"; fi
+          echo "VERSION=$V" >> "$GITHUB_ENV"
+          echo "version=$V"
+
+      - name: Build & package PC bundles
+        run: |
+          set -e
+          mkdir -p dist pkg
+          # CI 构建标志，供 mybuild.sh 注入 server.AutoRelease
+          echo "CICD release" > auto_release
+          pkg_one() {
+            os="$1"; arch="$2"; ext="$3"
+            base="gowebview-${VERSION}-${os}-${arch}"
+            stage="pkg/${base}"
+            rm -rf "$stage"; mkdir -p "$stage/data"
+            GOOS="$os" GOARCH="$arch" OUT_NAME="gowebview${ext}" sh mybuild.sh
+            mv "gowebview${ext}" "$stage/gowebview${ext}"
+            cp config.yaml "$stage/"
+            cp VERSION "$stage/" 2>/dev/null || true
+            cp -r data/static "$stage/data/static"
+            ( cd pkg && zip -rq "../dist/${base}.zip" "$base" )
+          }
+          pkg_one windows amd64 .exe
+          pkg_one linux   amd64 ""
+          rm -f auto_release
+          echo "=== dist ==="; ls -la dist
+
+      - name: Upload PC artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: gowebview-${{ env.VERSION }}-pc
+          path: dist/*.zip
+          if-no-files-found: error
+
+  release:
+    name: Publish Release
+    needs: [android, pc]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download all artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+
+      - name: Flatten
+        run: |
+          mkdir -p out
+          find release-assets -type f \( -name '*.apk' -o -name 'gowebview-*' \) -exec cp {} out/ \;
+          ls -R out
+
+      - name: Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: out/*
+          fail_on_unmatched_files: false
+          generate_release_notes: true

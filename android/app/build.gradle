@@ -1,0 +1,48 @@
+plugins {
+    id 'com.android.application'
+}
+
+android {
+    namespace 'com.gowebview.app'
+    compileSdk 34
+
+    defaultConfig {
+        applicationId "com.gowebview.app"
+        minSdk 21
+        targetSdk 34
+        versionCode 1
+        versionName "0.0.1"
+
+        // 仅打包 arm64-v8a（真机）；与 gomobile bind -target=android/arm64 产出的 .so 对应
+        ndk {
+            abiFilters 'arm64-v8a'
+        }
+    }
+
+    buildTypes {
+        debug {
+            // debug 构建自动使用 SDK 生成的 debug keystore 签名，无需任何额外配置
+        }
+        release {
+            minifyEnabled false
+            // 未申请正式签名：release 亦回退到 debug 签名，保证能产出可侧载安装的合法 APK
+            signingConfig signingConfigs.debug
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    // 忽略“缺少 launcher 图标”等仅影响观感的 lint 提示，便于最小工程直接出包
+    lint {
+        abortOnError false
+    }
+}
+
+dependencies {
+    // 不用 aar（flatDir/fileTree 在 AGP8 下不进 javac 编译类路径），改为直接依赖解包出的 classes.jar；
+    // .so 由构建脚本拷到 src/main/jniLibs 自动打包
+    implementation files('libs/gowebview/classes.jar')
+}

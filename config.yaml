@@ -1,0 +1,5 @@
+## 本文件含中文，使用UTF8编码保存
+
+gin:
+  port: 9001
+  static_dir: ./data/static
