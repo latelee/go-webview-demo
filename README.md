@@ -65,3 +65,17 @@ sh mybuild.sh 1.2.3        # 指定版本，通过 -ldflags 注入 server.Versio
 3. 打 `v*` tag 时会额外发布 GitHub Release，包含 APK 与 PC 压缩包。
 
 CI 编译时会创建 `auto_release` 文件（`echo "CICD release" > auto_release`），供 `mybuild.sh` / `gomobile bind` 注入 `server.AutoRelease`。
+
+# 效果图
+
+## Windows
+
+![image-20261226111135471](README/image-20261226111135471.png)
+
+## Linux
+
+![image-20261226111215307](README/image-20261226111215307.png)
+
+## Android
+
+![image-20261226111709458](README/image-20261226111709458.png)
